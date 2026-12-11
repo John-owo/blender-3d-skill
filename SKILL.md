@@ -1,6 +1,6 @@
 ---
 name: blender-3d
-description: 用 Blender 以程式做 3D：(1) 建模——做有曲面、有臉、有造型的 3D 模型（人物、燈籠、雕塑、產品外形），匯出給網頁 Three.js 或其他軟體用；(2) 影片鏡頭——有真實光影的 3D 鏡頭（立體標題、金屬玻璃材質、反射、景深、模型環繞展示），輸出 mp4；(3) 照片投影浮雕——有實物照片、要長得像實物時，把照片去背配上深度，做成網頁上可左右轉動的貼圖模型。Use when the user says「建模」「3D 模型」「用 Blender」「做一個 3D 的…」「模型太抽象」「跟實物不像」「照實物做」「3D 動畫」「立體字片頭」「產品旋轉展示」, when a procedural primitive model looks too abstract or unlike the real object, or a shot needs real lighting, reflections or depth of field that HyperFrames, Remotion and Manim cannot give.
+description: 用 Blender 以程式做 3D：(1) 建模——做有曲面、有臉、有造型的 3D 模型（人物、燈籠、雕塑、產品外形），匯出給網頁 Three.js 或其他軟體用；(2) 影片鏡頭——有真實光影的 3D 鏡頭（立體標題、金屬玻璃材質、反射、景深、模型環繞展示），輸出 mp4；(3) 照片投影浮雕——有實物照片、要長得像實物時，把照片去背配上深度，做成網頁上可左右轉動的貼圖模型；(4) 照片建模與 AI 圖轉 3D——用 Meshroom／COLMAP／RealityScan 掃描，或 TripoSR、Stable Fast 3D、Hunyuan3D 等從單張圖生成網格，再用 Blender 清理、減面、擺正、匯出 GLB。Use when the user says「建模」「3D 模型」「用 Blender」「做一個 3D 的…」「模型太抽象」「跟實物不像」「照實物做」「照片建模」「掃描成 3D」「圖轉 3D」「AI 生成 3D 模型」「清理掃描模型」「3D 動畫」「立體字片頭」「產品旋轉展示」, when a procedural primitive model looks too abstract or unlike the real object, or a shot needs real lighting, reflections or depth of field that HyperFrames, Remotion and Manim cannot give.
 ---
 
 # blender-3d：Blender 建模與 3D 光影鏡頭
@@ -11,10 +11,11 @@ Blender 5.3 裝在 `C:\Program Files\Blender Foundation\Blender 5.3\blender.exe`
 & "C:\Program Files\Blender Foundation\Blender 5.3\blender.exe" -b --factory-startup -P script.py -- <腳本自己的參數>
 ```
 
-這份技能有三種用途，先判斷是哪一種：
+這份技能有四種用途，先判斷是哪一種：
 
 - **建模**：要一個模型檔（給網頁、3D 列印、別的軟體）→ 看「建模」。
 - **照片投影浮雕**：要「跟實物長得差不多」、而且有實物的正面照片 → 看「照片投影浮雕」。
+- **照片建模與 AI 圖轉 3D**：要「真的 3D、可以轉一整圈」的實物模型，手上有一圈照片或單張圖 → 看「照片建模與 AI 圖轉 3D」。
 - **影片鏡頭**：要一段算好的 mp4 → 看「影片鏡頭」。
 
 （本技能 2026-12-08 由 `video-3d-blender` 改名而來；舊名的引用都已改掉。）
@@ -158,6 +159,76 @@ Blender 5.3 內建的 Python 有 numpy 和 OpenImageIO，沒有 PIL、OpenCV、s
 
 ---
 
+## 照片建模與 AI 圖轉 3D
+
+Blender 本身不會從照片算出模型，這一段是「別的工具產生網格，Blender 負責整理」。三種路線，先選：
+
+| 手上有什麼 | 路線 | 結果 |
+| --- | --- | --- |
+| 繞著物體拍的一圈照片（30～100 張，重疊 60% 以上） | **照片建模**（photogrammetry） | 尺寸與細節貼近實物，可轉一整圈；要打光好的、不反光不透明的物體 |
+| 只有一張（或少數幾張）圖 | **AI 圖轉 3D** | 背面是猜的，細節不可靠；好處是快，適合概念模型、背景道具 |
+| 只有正面照、要上網頁轉一點點 | 回去用「照片投影浮雕」 | 不用 GPU 模型，也不會猜背面 |
+
+與「照片投影浮雕」的取捨：浮雕用你自己的像素、不會編造任何東西，但只能轉約 30°；照片建模與 AI 圖轉 3D 能轉一整圈，但背面或沒拍到的地方是算出來或猜出來的。使用者要的是「轉一圈也像實物」就走這一段，並先說明 AI 生成的背面不等於實物。
+
+### 工具與本機能不能跑（2026-12-11 查到的；VRAM 數字來自網路上的二手整理，用之前去各專案的 README 核對）
+
+本機是 RTX 4050 Laptop，6 GB 顯示記憶體。
+
+| 工具 | 類型 | 6 GB 上的預期 | 備註 |
+| --- | --- | --- | --- |
+| Meshroom（AliceVision，MPL-2.0） | 照片建模，圖形介面，也有 `meshroom_batch` | 深度圖計算要 NVIDIA CUDA；小物件資料集（幾十張）預期可跑，張數多或解析度高可能不夠 | 免費、可商用；可先降影像解析度 |
+| COLMAP | 照片建模，稀疏／稠密重建 | 稠密重建吃 CUDA | 偏研究用；Windows 有圖形介面與批次檔 |
+| RealityScan（原 RealityCapture，Epic） | 照片建模，閉源 | 需 NVIDIA GPU | 授權依營收與用途，用之前讀條款 |
+| TripoSR | 單張圖轉網格，MIT | 約 6 GB，可退回 CPU | 品質在這幾個裡偏弱，但最容易在本機跑 |
+| Stable Fast 3D | 單張圖轉網格，出帶 UV 與材質的 GLB | 約 6 GB | Stability 社群授權，年營收 100 萬美元以下免費 |
+| Hunyuan3D 2.x | 單張或多視角轉網格＋貼圖 | 只做形狀可能擠得進 6 GB，加貼圖不行；各來源數字不一致 | 先在小圖上實測再承諾 |
+| TRELLIS／TRELLIS.2 | 單張圖轉網格，品質最好 | 16～24 GB，本機跑不動 | 改用雲端或有大顯卡的機器 |
+| Meshy、Tripo 等雲端服務 | 單張圖轉網格 | 不佔本機顯卡 | 會把圖上傳；有授權與隱私問題，先問使用者 |
+
+這一段的工具都沒有在這台機器上裝過、跑過。要用哪個，先請使用者同意下載（說明檔名、來源、大小），小圖試跑，再依結果決定。
+
+### 照片怎麼拍（照片建模）
+
+- 繞物體一圈，每張與前後兩張重疊 60% 以上；高、中、低三個高度各繞一圈更穩。
+- 光線均勻、不要直射強光；不要開閃光燈、不要用會自動變焦的模式。
+- 物體要夠「有紋理」：玻璃、鏡面、純色光滑面、黑色物體都容易失敗，可噴消光粉或貼點。
+- 背景別換、物體別移動；移動物體要連同旁邊的參考物一起動，或分開兩批處理。
+- 先在軟體裡降到長邊 2000～3000 px 試跑，確認能跑通再加解析度。
+
+### 送進 Blender 之前，先確認生成結果有用
+
+AI 圖轉 3D 先看這幾點，不合格就換圖或換工具，不要硬修：
+
+- 輸入圖：單一主體、背景乾淨（先去背）、正面或微俯視、不被裁掉、光線平均。
+- 輸出：看背面與側面是否變形、有沒有多出來的東西；人臉與文字幾乎一定不對，不可當成實物資料。
+
+### 整理腳本
+
+`scripts/mesh_cleanup_example.py`：匯入 glb／gltf／obj／ply／stl／fbx → 合併 → 去重複點 → 刪游離碎片 → 轉 Z 向上、置中、底在 z=0 → 縮到指定高度 → 減面 → 平滑著色 → 匯出 GLB → 出正面、側面、3/4、俯視四張 Workbench 預覽。
+
+```powershell
+& "C:\Program Files\Blender Foundation\Blender 5.3\blender.exe" -b --factory-startup -P mesh_cleanup_example.py -- --in scan.ply --out out\model.glb --prev out --height 2.7 --faces 20000 --up Y --min-island 0.02 --tag v1
+```
+
+- `--up`：輸入檔哪一軸朝上。glTF 與多數 AI 工具是 `Y`；照片建模常見 `Z`。不確定就看預覽圖，躺著或倒著就換重跑。
+- `--faces`：三角面目標，0 為不減。網頁用 2 萬以內；給影片鏡頭或列印可以放寬。
+- `--min-island`：碎片門檻，是「連通塊外框對角線 ÷ 最大塊的對角線」。預設 0.01；掃描的漂浮雜點大一點就調到 0.02～0.05。調太高會把眼睛、手指這類真的小零件刪掉，看日誌裡「刪掉幾個游離塊」。
+- 腳本不補洞、不重建拓樸、不烘焙貼圖。破很大的網格要先回原工具修，或在 Blender 裡手動處理；要把貼圖烘到減面後的網格，另外寫腳本。
+- 匯出的 GLB 在網頁端要用 Three.js 的 GLTFLoader（另外下載，先問使用者）；要沿用本技能的線框 JSON 風格，改用「建模」一節的 `export()` 函式。
+- 要放進影片鏡頭：匯入 GLB 後打燈做轉盤，見「影片鏡頭」。
+
+### 授權與隱私
+
+- 掃別人的東西（展品、商品、他人作品、人臉）前先確認可不可以掃、可不可以公開。
+- 雲端服務會收到你上傳的照片；包含人物、未公開產品、個資的圖不要送。
+- 生成模型的商用授權依工具而定（見上表），要公開前先讀。
+
+### 已驗證範圍（照片建模與 AI 圖轉 3D）
+
+2026-12-11：只驗證了 `mesh_cleanup_example.py`。用 Blender 產生一個 12.6 萬面、帶雜訊、倒著放（Y 朝上）、偏離原點、帶 6 個漂浮碎片的 PLY 當測試網格，腳本刪掉 6 個碎片、減到 19,999 個三角面、GLB 443 KB，重新匯入後高度 2.698、底在 z≈0，四張預覽圖方向正確。**沒有**在這台機器上安裝或執行過 Meshroom、COLMAP、RealityScan、TripoSR、Stable Fast 3D、Hunyuan3D 或 TRELLIS；上表是從網路資料整理的，未經實測。也沒有用真實掃描資料或真實 AI 生成結果測過清理腳本，沒測過貼圖與材質的保留、水密性與 3D 列印。
+
+---
 ## 影片鏡頭
 
 算圖用 Cycles（光線追蹤）加 GPU。2D 的字卡、圖表、流程圖不要用這個：HyperFrames 幾秒就算完，Blender 一格要十秒。只在需要真實光影、材質或立體鏡頭運動時用，通常是片頭、片尾、產品展示這種幾秒鐘的重點鏡頭。
