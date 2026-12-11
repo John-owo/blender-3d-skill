@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>入口睡魔｜照片投影浮雕 demo</title>
+<style>
+  :root { --bg: #0e0d0b; --ink: #f3efe6; --dim: rgba(243, 239, 230, .62); --line: rgba(243, 239, 230, .18); --red: #c8102e; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink); font: 15px/1.6 "Noto Sans TC", "Microsoft JhengHei", system-ui, sans-serif; }
+  body { display: grid; grid-template-rows: auto 1fr auto; }
+  header { padding: 14px 20px 6px; display: flex; gap: 16px; align-items: baseline; flex-wrap: wrap; }
+  h1 { font-size: 17px; font-weight: 600; margin: 0; letter-spacing: .04em; }
+  header p { margin: 0; color: var(--dim); font-size: 13px; }
+  #stage { position: relative; min-height: 0; overflow: hidden; }
+  canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; filter: drop-shadow(0 0 46px rgba(255, 168, 92, .16)); cursor: grab; touch-action: none; }
+  canvas.wire { filter: none; }
+  #read { position: absolute; left: 20px; bottom: 14px; font-size: 12px; color: var(--dim); letter-spacing: .08em; font-variant-numeric: tabular-nums; pointer-events: none; }
+  footer { padding: 10px 20px 16px; display: flex; gap: 18px 26px; align-items: center; flex-wrap: wrap; border-top: 1px solid var(--line); }
+  .grp { display: flex; gap: 8px; align-items: center; }
+  .grp > span { color: var(--dim); font-size: 13px; }
+  button { font: inherit; font-size: 13px; color: var(--ink); background: none; border: 1px solid var(--line); padding: 5px 12px; cursor: pointer; }
+  button[aria-pressed="true"] { border-color: var(--ink); background: rgba(243, 239, 230, .1); }
+  button:focus-visible, input:focus-visible { outline: 2px solid var(--red); outline-offset: 2px; }
+  input[type=range] { width: min(46vw, 300px); accent-color: var(--red); }
+  @media (max-width: 700px) { header p { display: none; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>ねぶたの家 ワ・ラッセ　入口的睡魔</h1>
+  <p>照片投影浮雕 demo：預設是線稿（和網站一樣），網址加 ?neb=color 看彩色照片版。可以拖曳轉動；負的角度是有參考照片的那一側。</p>
+</header>
+<div id="stage">
+  <canvas id="c"></canvas>
+  <div id="read"></div>
+</div>
+<footer>
+  <div class="grp"><span>角度</span><input id="yaw" type="range" min="-60" max="60" step="1" value="0" aria-label="轉動角度"><button id="auto" aria-pressed="true">自動擺動</button></div>
+  <div class="grp" id="modes"><span>畫法</span>
+    <button data-mode="tex" aria-pressed="true">貼圖</button>
+    <button data-mode="both" aria-pressed="false">貼圖＋骨架線</button>
+    <button data-mode="wire" aria-pressed="false">只有骨架線</button>
+  </div>
+  <div class="grp" id="cams"><span>鏡頭</span>
+    <button data-cam="stage" aria-pressed="true">網站舞台</button>
+    <button data-cam="photo" aria-pressed="false">拍照位置</button>
+  </div>
+  <div class="grp"><button id="replay">重播「骨架 → 貼圖」</button></div>
+</footer>
+
+<script type="module">
+import * as T from '../../../../vendor/three.module.js';
+import { load, buildLayers, SWING, LIT } from '../../../../nebuta-relief.js';
+
+const q = new URLSearchParams(location.search);
+const canvas = document.getElementById('c');
+const stage = document.getElementById('stage');
+const renderer = new T.WebGLRenderer({ canvas, antialias: true, alpha: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setClearColor(0x000000, 0);
+const scene = new T.Scene();
+const camera = new T.PerspectiveCamera(22, 1, 0.05, 50);
+const group = new T.Group();
+scene.add(group);
+
+const data = await load(T, '../../../../assets/models/');
+const { H, f, pivot } = data.meta;
+const layers = buildLayers(T, data, { pitch: 0 });
+const line = data.style === 'line';
+const texMats = [], darkMats = [], backMats = [], lineMats = [];
+const bounds = new T.Box3();
+const off = { polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 };
+layers.forEach((L, k) => {
+  L.geo.computeBoundingBox(); bounds.union(L.geo.boundingBox);
+  // 線稿：貼圖大部分透明，不寫深度；彩色：照片本身不透明
+  const mTex = line
+    ? new T.MeshBasicMaterial({ map: L.map, transparent: true, depthWrite: false, side: T.FrontSide, ...off, blending: T.CustomBlending, blendSrc: T.SrcAlphaFactor, blendDst: T.OneFactor, blendSrcAlpha: T.ZeroFactor, blendDstAlpha: T.OneFactor })
+    : new T.MeshBasicMaterial({ map: L.map, transparent: true, alphaTest: 0.02, side: T.FrontSide, ...off });
+  const mBack = new T.MeshBasicMaterial({ map: L.map, transparent: true, alphaTest: 0.02, side: T.BackSide, color: 0x1e1814, ...off });
+  mBack.userData.skip = line;
+  const mDark = new T.MeshBasicMaterial({ map: L.mask, alphaTest: 0.5, colorWrite: false, side: T.DoubleSide, ...off });
+  texMats.push(mTex); backMats.push(mBack); darkMats.push(mDark);
+  const front = new T.Mesh(L.geo, mTex), back = new T.Mesh(L.geo, mBack), dark = new T.Mesh(L.geo, mDark);
+  front.renderOrder = back.renderOrder = 1;
+  group.add(dark, back, front);
+  const lm = new T.LineBasicMaterial({ color: 0xf3efe6, transparent: true, opacity: .6, depthWrite: false });
+  lineMats.push(lm);
+  L.bands.forEach(b => { const ls = new T.LineSegments(b, lm); ls.renderOrder = 2; group.add(ls); });
+});
+
+// 以模型中心為轉軸
+const ctr = bounds.getCenter(new T.Vector3()), size = bounds.getSize(new T.Vector3());
+group.children.forEach(o => o.position.set(-ctr.x, -ctr.y, 0));
+
+let mode = q.get('mode') || 'tex', cam = q.get('cam') || 'stage';
+let yaw = (+q.get('yaw') || 0) * Math.PI / 180, auto = q.get('auto') !== '0' && !q.has('yaw');
+let lit = 1, anim = null, needs = true;
+function kick() { needs = true; }
+
+function applyMode() {
+  const tex = mode !== 'wire';
+  texMats.forEach(m => { m.visible = tex; m.opacity = lit * (line ? 0.86 : 1); });
+  backMats.forEach(m => { m.visible = tex && !m.userData.skip; m.opacity = lit; });
+  lineMats.forEach(m => { m.visible = mode !== 'tex' || lit < 1; m.opacity = mode === 'wire' ? .62 : mode === 'both' ? .3 * lit + .62 * (1 - lit) : .62 * (1 - lit); });
+  canvas.classList.toggle('wire', line || mode === 'wire' || lit < .5);
+  document.querySelectorAll('#modes button').forEach(b => b.setAttribute('aria-pressed', b.dataset.mode === mode));
+  kick();
+}
+function applyCam() {
+  const w = stage.clientWidth, h = stage.clientHeight;
+  renderer.setSize(w, h, false);
+  camera.aspect = w / h;
+  if (cam === 'photo') {            // 回到拍照時的位置與視角：角度 0 時應該和原照片一樣
+    camera.fov = 2 * Math.atan((H / 2) / f) * 180 / Math.PI * (camera.aspect < 4 / 3 ? (4 / 3) / camera.aspect : 1);
+    camera.position.set(-ctr.x, -ctr.y, pivot);
+    camera.lookAt(-ctr.x, -ctr.y, 0);
+  } else {                          // 網站舞台：遠一點、視角窄
+    camera.fov = 22;
+    const t = Math.tan(camera.fov * Math.PI / 360), fitH = size.y / 2 / t, fitW = size.x / 2 / t / camera.aspect;
+    camera.position.set(0, 0, Math.max(fitH, fitW) * 1.12);
+    camera.lookAt(0, 0, 0);
+  }
+  camera.updateProjectionMatrix();
+  document.querySelectorAll('#cams button').forEach(b => b.setAttribute('aria-pressed', b.dataset.cam === cam));
+  kick();
+}
+
+const slider = document.getElementById('yaw'), autoBtn = document.getElementById('auto'), read = document.getElementById('read');
+function setAuto(v) { auto = v; autoBtn.setAttribute('aria-pressed', v); kick(); }
+slider.addEventListener('input', () => { setAuto(false); yaw = slider.value * Math.PI / 180; kick(); });
+autoBtn.addEventListener('click', () => setAuto(!auto));
+document.querySelectorAll('#modes button').forEach(b => b.addEventListener('click', () => { mode = b.dataset.mode; lit = 1; anim = null; applyMode(); }));
+document.querySelectorAll('#cams button').forEach(b => b.addEventListener('click', () => { cam = b.dataset.cam; applyCam(); }));
+document.getElementById('replay').addEventListener('click', () => { if (mode === 'wire') mode = 'tex'; anim = performance.now(); });
+let drag = null;
+canvas.addEventListener('pointerdown', e => { drag = { x: e.clientX, yaw }; canvas.setPointerCapture(e.pointerId); setAuto(false); });
+canvas.addEventListener('pointermove', e => { if (!drag) return; yaw = Math.max(-1.05, Math.min(1.05, drag.yaw + (e.clientX - drag.x) * 0.006)); kick(); });
+canvas.addEventListener('pointerup', () => { drag = null; });
+new ResizeObserver(applyCam).observe(stage);
+
+if (matchMedia('(prefers-reduced-motion: reduce)').matches) auto = false;
+autoBtn.setAttribute('aria-pressed', auto);
+applyMode(); applyCam();
+
+function frame(t) {
+  requestAnimationFrame(frame);
+  if (auto) { yaw = SWING.from + (SWING.to - SWING.from) * (0.5 - 0.5 * Math.cos(t * 0.0006)); needs = true; }
+  if (anim !== null) {
+    const s = t - anim;
+    lit = Math.max(0, Math.min(1, (s - LIT.at) / LIT.ms));
+    applyMode();
+    if (s > LIT.at + LIT.ms) { anim = null; lit = 1; applyMode(); }
+  }
+  if (!needs) return;
+  needs = false;
+  group.rotation.y = yaw;
+  slider.value = Math.round(yaw * 180 / Math.PI);
+  read.textContent = `角度 ${Math.round(yaw * 180 / Math.PI)}°　${cam === 'photo' ? '拍照位置' : '網站舞台'}`;
+  renderer.render(scene, camera);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
